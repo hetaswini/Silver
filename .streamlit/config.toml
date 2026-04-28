@@ -1,0 +1,17 @@
+[theme]
+primaryColor = "#FFA500"
+backgroundColor = "#000000"
+secondaryBackgroundColor = "#1a1a1a"
+textColor = "#ffffff"
+font = "sans serif"
+
+[client]
+showErrorDetails = false
+toolbarMode = "minimal"
+
+[logger]
+level = "info"
+
+[client.toolbar]
+import = false
+export = false

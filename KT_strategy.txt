@@ -1,0 +1,949 @@
+from kiteconnect import KiteConnect
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+import uvicorn
+
+import threading
+import time
+import json
+import re
+from datetime import datetime
+import requests
+import subprocess
+from bs4 import BeautifulSoup
+
+
+
+# ========= CONFIG =========
+
+CONFIG_URL="https://worldofsilverbykt.com/master_config_kenil.json"
+
+DASHBOARD_FILE="dashboard_kenil.json"
+
+
+def load_config():
+
+    try:
+
+        r=requests.get(CONFIG_URL,timeout=10)
+
+        if r.status_code==200:
+
+            return r.json()
+
+    except:
+
+        pass
+
+    return {}
+
+
+config=load_config()
+
+
+# ===== kite =====
+
+API_KEY=config.get("kite",{}).get("api_key","")
+
+API_SECRET=config.get("kite",{}).get("api_secret","")
+
+TOKEN=config.get("kite",{}).get("request_token","")
+
+
+# ===== strategy =====
+
+EXPIRY_TEXT=config.get("strategy",{}).get("future_symbol","").upper().strip()
+
+OPTION_TEXT=config.get("strategy",{}).get("option_base","").upper().strip()
+
+EXPIRY_DATE=config.get("strategy",{}).get("expiry_date","")
+
+
+STRIKE_STEP=config.get("strategy",{}).get("strike_step",5000)
+
+POINT_VALUE=config.get("strategy",{}).get("point_value",5)
+
+LOOP_DELAY=config.get("strategy",{}).get("loop_delay",3)
+
+PRICE_BUFFER=config.get("strategy",{}).get("price_buffer",50)
+
+MAX_RETRY=config.get("strategy",{}).get("max_retry",4)
+
+
+# ===== build bases =====
+
+FUTURE_BASE=f"SILVERM{EXPIRY_TEXT}"
+
+OPTION_BASE=f"SILVERM{OPTION_TEXT}"
+
+FUTURE_SYMBOL=f"MCX:{FUTURE_BASE}FUT"
+
+
+pairs_input=config.get("pairs",[])
+
+
+# ===== globals =====
+
+live_data={}
+
+last_valid_atm = {}
+
+day_high_total_pnl=-999999999
+
+day_low_total_pnl=999999999
+
+
+
+
+# ========= LOGIN =========
+
+kite=KiteConnect(api_key=API_KEY)
+
+data=kite.generate_session(TOKEN,api_secret=API_SECRET)
+
+kite.set_access_token(data["access_token"])
+
+print("LOGIN SUCCESS")
+
+
+# ========= helpers =========
+
+def ltp(symbol):
+
+    try:
+
+        return kite.ltp([symbol])[symbol]["last_price"]
+
+    except:
+
+        return None
+
+
+
+def strike(symbol):
+
+    return int(re.search(r'(\d+)(CE|PE)$',symbol).group(1))
+
+
+
+def round_strike(price):
+
+    return int(round(price/STRIKE_STEP)*STRIKE_STEP)
+
+
+
+def factor():
+
+    exp=datetime.strptime(EXPIRY_DATE,"%Y-%m-%d").date()
+
+    dte=(exp-datetime.now().date()).days
+
+    f=1-(dte/30)*0.4
+
+    return round(max(0.6,min(1,f)),2)
+
+
+
+def entry_price(symbol):
+
+    ts=symbol.replace("MCX:","")
+
+    for p in kite.positions()["net"]:
+
+        if p["tradingsymbol"]==ts and p["quantity"]<0:
+
+            return abs(p["average_price"])
+
+    return 0
+
+# ===== ATM SAFE CACHE =====
+last_valid_atm = {}
+
+def safe_atm_premium(strike_price, side, live_value):
+    global last_valid_atm
+
+    if strike_price not in last_valid_atm:
+        last_valid_atm[strike_price] = {"ce": None, "pe": None}
+
+    # if valid new value → store
+    if live_value is not None and live_value > 0:
+        val = round(live_value, 2)
+        last_valid_atm[strike_price][side] = val
+        return val
+
+    # fallback to last value
+    old_val = last_valid_atm[strike_price][side]
+    return old_val
+
+
+# ========= MARKET (UNIFIED) =========
+
+# ========= MARKET (UNIFIED) =========
+
+market_cache = {
+    "silver": {"price": None, "change": None, "change_pct": None},
+    "gift_nifty": {"price": None, "change": None, "change_pct": None},
+    "dow": {"price": None, "change": None, "change_pct": None},
+    "nasdaq": {"price": None, "change": None, "change_pct": None},
+    "gold": {"price": None, "change": None, "change_pct": None},
+    "crude_oil": {"price": None, "change": None, "change_pct": None},
+    "brent_oil": {"price": None, "change": None, "change_pct": None},
+}
+
+last_market_time = 0
+
+HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/124.0.0.0 Safari/537.36"
+    ),
+    "Accept-Language": "en-US,en;q=0.9",
+    "Referer": "https://www.investing.com/",
+    "Cache-Control": "no-cache",
+    "Pragma": "no-cache",
+}
+
+
+def clean_spaces(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def safe_float(value):
+    if value is None:
+        return None
+    try:
+        return float(str(value).replace(",", "").replace("%", "").strip())
+    except Exception:
+        return None
+
+
+def format_price(value):
+    n = safe_float(value)
+    if n is None:
+        return None
+    return f"{n:.2f}"
+
+
+def format_change_num(value):
+    n = safe_float(value)
+    if n is None:
+        return None
+    return f"{n:+.2f}"
+
+
+def format_pct_num(value):
+    n = safe_float(value)
+    if n is None:
+        return None
+    return f"{n:+.2f}%"
+
+
+def parse_current_price_from_faq(text: str, symbol_name: str):
+    patterns = [
+        rf"The current price of {re.escape(symbol_name)} is\s*([\d,]+(?:\.\d+)?)",
+        rf"The current {re.escape(symbol_name)} price is\s*([\d,]+(?:\.\d+)?)",
+        rf"What(?:’|')?s the {re.escape(symbol_name)} Price Today\?\s*The current {re.escape(symbol_name)} price is\s*([\d,]+(?:\.\d+)?)",
+    ]
+
+    for pattern in patterns:
+        m = re.search(pattern, text, flags=re.IGNORECASE)
+        if m:
+            return m.group(1)
+
+    return None
+
+
+def parse_previous_close_from_faq(text: str, symbol_name: str):
+    patterns = [
+        rf"The current price of {re.escape(symbol_name)} is\s*[\d,]+(?:\.\d+)?,\s*with a previous close of\s*([\d,]+(?:\.\d+)?)",
+        rf"The current {re.escape(symbol_name)} price is\s*[\d,]+(?:\.\d+)?,\s*with a previous close of\s*([\d,]+(?:\.\d+)?)",
+    ]
+
+    for pattern in patterns:
+        m = re.search(pattern, text, flags=re.IGNORECASE)
+        if m:
+            return m.group(1)
+
+    return None
+
+
+def format_change(price, prev_close):
+    p = safe_float(price)
+    pc = safe_float(prev_close)
+
+    if p is None or pc is None or pc == 0:
+        return None, None
+
+    diff = p - pc
+    pct = (diff / pc) * 100
+
+    return f"{diff:+.2f}", f"{pct:+.2f}%"
+
+
+def extract_compact_metrics(text: str, aliases: list[str]):
+    for alias in aliases:
+        pattern = (
+            rf"{re.escape(alias)}\s+"
+            rf"([\d,]+(?:\.\d+)?)\s+"
+            rf"([+\-−][\d,]+(?:\.\d+)?)\s+"
+            rf"([+\-−][\d,]+(?:\.\d+)?)%"
+        )
+        m = re.search(pattern, text, flags=re.IGNORECASE)
+        if m:
+            price = format_price(m.group(1))
+            change = format_change_num(m.group(2).replace("−", "-"))
+            pct = format_pct_num(m.group(3).replace("−", "-"))
+            return price, change, pct
+
+    return None, None, None
+
+
+def extract_joined_metrics(text: str, aliases: list[str]):
+    for alias in aliases:
+        pattern = (
+            rf"{re.escape(alias)}.*?"
+            rf"([\d,]+(?:\.\d+)?)\s+"
+            rf"([+\-−][\d,]+(?:\.\d+)?)\s*\(\s*([+\-−][\d,]+(?:\.\d+)?)%\s*\)"
+        )
+        m = re.search(pattern, text, flags=re.IGNORECASE)
+        if m:
+            price = format_price(m.group(1))
+            change = format_change_num(m.group(2).replace("−", "-"))
+            pct = format_pct_num(m.group(3).replace("−", "-"))
+            return price, change, pct
+
+    return None, None, None
+
+
+def get_aliases(item: dict):
+    url = item["url"]
+
+    if "gift-nifty-50-c1-futures" in url:
+        return ["Gift Nifty 50 Futures", "Gift Nifty"]
+    if "us-30" in url:
+        return ["Dow Jones", "US 30", "Dow Jones Industrial Average", "DJIA"]
+    if "nasdaq-composite" in url:
+        return ["Nasdaq Composite", "NASDAQ Composite", "NASDAQ"]
+    if "commodities/silver" in url:
+        return ["Silver Futures", "Silver"]
+    if "commodities/gold" in url:
+        return ["Gold Futures", "Gold"]
+    if "commodities/crude-oil" in url:
+        return ["Crude Oil WTI Futures", "Crude Oil WTI", "Crude Oil"]
+    if "commodities/brent-oil" in url:
+        return ["Brent Oil Futures", "Brent Oil"]
+
+    return [item["name"]]
+
+
+def fetch_symbol(item: dict):
+    result = {
+        "name": item["name"],
+        "url": item["url"],
+        "price": None,
+        "change": None,
+        "change_pct": None,
+        "status": "ok",
+        "error": None,
+    }
+
+    try:
+        resp = requests.get(item["url"], headers=HEADERS, timeout=20)
+        resp.raise_for_status()
+
+        soup = BeautifulSoup(resp.text, "html.parser")
+        text = clean_spaces(soup.get_text(" ", strip=True))
+        aliases = get_aliases(item)
+
+        price = None
+        prev_close = None
+        change = None
+        change_pct = None
+
+        for alias in aliases:
+            price = parse_current_price_from_faq(text, alias)
+            prev_close = parse_previous_close_from_faq(text, alias)
+            if price:
+                break
+
+        if price and prev_close:
+            change, change_pct = format_change(price, prev_close)
+
+        if price is None or change is None or change_pct is None:
+            block_price, block_change, block_pct = extract_compact_metrics(text, aliases)
+            if block_price is not None:
+                price = block_price
+            if block_change is not None:
+                change = block_change
+            if block_pct is not None:
+                change_pct = block_pct
+
+        if price is None or change is None or change_pct is None:
+            joined_price, joined_change, joined_pct = extract_joined_metrics(text, aliases)
+            if joined_price is not None:
+                price = joined_price
+            if joined_change is not None:
+                change = joined_change
+            if joined_pct is not None:
+                change_pct = joined_pct
+
+        result["price"] = format_price(price)
+        result["change"] = change
+        result["change_pct"] = change_pct
+
+        if result["price"] is None:
+            result["status"] = "not_found"
+            result["error"] = "Price not found in page text"
+
+    except Exception as e:
+        result["status"] = "error"
+        result["error"] = str(e)
+
+    return result
+
+
+def fetch_all_markets():
+
+    items = [
+        {
+            "key": "silver",
+            "name": "Silver Futures",
+            "url": "https://www.investing.com/commodities/silver",
+            "type": "commodity"
+        },
+        {
+            "key": "gift_nifty",
+            "name": "Gift Nifty 50 Futures",
+            "url": "https://www.investing.com/indices/gift-nifty-50-c1-futures",
+            "type": "index"
+        },
+        {
+            "key": "dow",
+            "name": "Dow Jones",
+            "url": "https://www.investing.com/indices/us-30",
+            "type": "index"
+        },
+        {
+            "key": "nasdaq",
+            "name": "Nasdaq Composite",
+            "url": "https://www.investing.com/indices/nasdaq-composite",
+            "type": "index"
+        },
+        {
+            "key": "gold",
+            "name": "Gold Futures",
+            "url": "https://www.investing.com/commodities/gold",
+            "type": "commodity"
+        },
+        {
+            "key": "crude_oil",
+            "name": "Crude Oil WTI Futures",
+            "url": "https://www.investing.com/commodities/crude-oil",
+            "type": "commodity"
+        },
+        {
+            "key": "brent_oil",
+            "name": "Brent Oil Futures",
+            "url": "https://www.investing.com/commodities/brent-oil",
+            "type": "commodity"
+        },
+    ]
+
+    out = {}
+
+    for item in items:
+        data = fetch_symbol(item)
+        out[item["key"]] = {
+            "price": safe_float(data.get("price")),
+            "change": safe_float(data.get("change")),
+            "change_pct": safe_float(str(data.get("change_pct")).replace("%", "")) if data.get("change_pct") is not None else None
+        }
+
+    return out
+
+
+# ========= order =========
+
+def wait_complete(order_id):
+
+    for _ in range(15):
+
+        time.sleep(1)
+
+        hist=kite.order_history(order_id)
+
+        if hist[-1]["status"]=="COMPLETE":
+
+            return True
+
+    return False
+
+
+
+def execute_limit(symbol,side,qty):
+
+    order_id=None
+
+    for _ in range(MAX_RETRY):
+
+        price=ltp(symbol)
+
+        if not price:
+
+            continue
+
+
+        if side=="BUY":
+
+            price+=PRICE_BUFFER
+
+        else:
+
+            price-=PRICE_BUFFER
+
+
+        try:
+
+            if order_id:
+
+                kite.modify_order(
+
+                    variety=kite.VARIETY_REGULAR,
+
+                    order_id=order_id,
+
+                    price=round(price)
+
+                )
+
+            else:
+
+                order_id=kite.place_order(
+
+                    variety=kite.VARIETY_REGULAR,
+
+                    exchange="MCX",
+
+                    tradingsymbol=symbol.replace("MCX:",""),
+
+                    transaction_type=side,
+
+                    quantity=qty,
+
+                    order_type="LIMIT",
+
+                    product="NRML",
+
+                    price=round(price)
+
+                )
+
+
+            if wait_complete(order_id):
+
+                return True
+
+
+        except:
+
+            pass
+
+
+    try:
+
+        kite.cancel_order(kite.VARIETY_REGULAR,order_id)
+
+    except:
+
+        pass
+
+
+    return False
+
+
+# ========= load pairs =========
+
+def load_pairs():
+
+    pairs=[]
+
+
+    for p in pairs_input:
+
+        ce_strike=p.get("ce_strike")
+
+        pe_strike=p.get("pe_strike")
+
+        qty=int(p.get("qty",0))
+
+
+        if not ce_strike or not pe_strike or qty==0:
+
+            continue
+
+
+        ce_symbol=f"MCX:{OPTION_BASE}{ce_strike}CE"
+
+        pe_symbol=f"MCX:{OPTION_BASE}{pe_strike}PE"
+
+
+        ce_entry=entry_price(ce_symbol)
+
+        pe_entry=entry_price(pe_symbol)
+
+
+        pairs.append({
+
+            "ce":ce_symbol,
+
+            "pe":pe_symbol,
+
+            "qty":qty,
+
+            "ce_entry":ce_entry,
+
+            "pe_entry":pe_entry,
+
+            "ref_ce":int(ce_strike),
+
+            "ref_pe":int(pe_strike),
+
+            "ref_premium":ce_entry+pe_entry,
+
+            "shift_busy":False
+
+        })
+
+
+    return pairs
+
+
+pairs=load_pairs()
+
+
+# ========= find hedge =========
+
+def find_balanced_pe(ce_price,fut):
+
+    best=None
+
+    best_diff=999999
+
+
+    base=round_strike(fut)
+
+
+    for i in range(-6,7):
+
+        s=base+i*STRIKE_STEP
+
+
+        sym=f"MCX:{OPTION_BASE}{s}PE"
+
+
+        p=ltp(sym)
+
+
+        if not p:
+
+            continue
+
+
+        ratio=p/ce_price
+
+
+        if 0.7<=ratio<=0.9:
+
+
+            diff=abs(ratio-0.8)
+
+
+            if diff<best_diff:
+
+
+                best_diff=diff
+
+
+                best=s
+
+
+    return best
+
+
+# ========= strategy =========
+
+# ========= strategy =========
+
+def strategy_loop():
+    global live_data, day_high_total_pnl, day_low_total_pnl, last_market_time
+
+    while True:
+
+        try:
+
+            start = time.time()
+
+            fut = ltp(FUTURE_SYMBOL)
+
+            if not fut:
+                time.sleep(1)
+                continue
+
+            if time.time() - last_market_time > 2:
+
+                data = fetch_all_markets()
+
+                if data:
+                    market_cache.update(data)
+
+                last_market_time = time.time()
+
+            f_val = factor()
+
+            total_pnl = 0
+            pairs_out = []
+
+            for i, p in enumerate(pairs, 1):
+
+                ce_ltp = ltp(p["ce"])
+                pe_ltp = ltp(p["pe"])
+
+                if not ce_ltp or not pe_ltp:
+                    continue
+
+                ce_trigger = p["ref_ce"] + p["ref_premium"] * f_val
+                pe_trigger = p["ref_pe"] - p["ref_premium"] * f_val
+
+                status = "WAIT"
+
+                if not p["shift_busy"]:
+
+                    hit = False
+
+                    if fut >= ce_trigger:
+                        hit = True
+
+                    if fut <= pe_trigger:
+                        hit = True
+
+                    if hit:
+
+                        p["shift_busy"] = True
+                        status = "SHIFTED"
+
+                        new_ce_strike = round_strike(fut)
+                        new_ce = f"MCX:{OPTION_BASE}{new_ce_strike}CE"
+
+                        ce_price = ltp(new_ce)
+
+                        new_pe_strike = find_balanced_pe(ce_price, fut)
+
+                        if not new_pe_strike:
+                            new_pe_strike = round_strike(fut)
+
+                        new_pe = f"MCX:{OPTION_BASE}{new_pe_strike}PE"
+
+                        if not execute_limit(p["ce"], "BUY", p["qty"]):
+                            p["shift_busy"] = False
+                            continue
+
+                        if not execute_limit(new_ce, "SELL", p["qty"]):
+                            p["shift_busy"] = False
+                            continue
+
+                        if not execute_limit(p["pe"], "BUY", p["qty"]):
+                            p["shift_busy"] = False
+                            continue
+
+                        if not execute_limit(new_pe, "SELL", p["qty"]):
+                            p["shift_busy"] = False
+                            continue
+
+                        p["ce"] = new_ce
+                        p["pe"] = new_pe
+
+                        p["ce_entry"] = entry_price(new_ce)
+                        p["pe_entry"] = entry_price(new_pe)
+
+                        p["ref_ce"] = new_ce_strike
+                        p["ref_pe"] = new_pe_strike
+                        p["ref_premium"] = p["ce_entry"] + p["pe_entry"]
+
+                        time.sleep(1)
+
+                if abs((ce_ltp + pe_ltp) - p["ref_premium"]) > 10:
+                    p["shift_busy"] = False
+
+                ce_pnl = (p["ce_entry"] - ce_ltp) * POINT_VALUE * p["qty"]
+                pe_pnl = (p["pe_entry"] - pe_ltp) * POINT_VALUE * p["qty"]
+
+                pair_pnl = ce_pnl + pe_pnl
+                total_pnl += pair_pnl
+
+                pairs_out.append({
+
+                    "pair": i,
+                    "qty": p["qty"],
+
+                    "ce": {
+                        "strike": strike(p["ce"]),
+                        "entry": p["ce_entry"],
+                        "ltp": ce_ltp,
+                        "pnl": ce_pnl
+                    },
+
+                    "pe": {
+                        "strike": strike(p["pe"]),
+                        "entry": p["pe_entry"],
+                        "ltp": pe_ltp,
+                        "pnl": pe_pnl
+                    },
+
+                    "combined": {
+                        "entry_premium": p["ref_premium"],
+                        "current_premium": ce_ltp + pe_ltp
+                    },
+
+                    "shift": {
+                        "ce_trigger": ce_trigger,
+                        "pe_trigger": pe_trigger,
+                        "status": status
+                    },
+
+                    "pair_pnl": pair_pnl
+
+                })
+
+            day_high_total_pnl = max(day_high_total_pnl, total_pnl)
+
+            atm = round_strike(fut)
+            atm_range = []
+
+            for i in [-2, -1, 0, 1, 2]:
+                strike_price = atm + i * STRIKE_STEP
+
+                ce_symbol = f"MCX:{OPTION_BASE}{strike_price}CE"
+                pe_symbol = f"MCX:{OPTION_BASE}{strike_price}PE"
+
+                ce_ltp = ltp(ce_symbol)
+                pe_ltp = ltp(pe_symbol)
+
+                ce_val = safe_atm_premium(strike_price, "ce", ce_ltp)
+                pe_val = safe_atm_premium(strike_price, "pe", pe_ltp)
+
+                if ce_val is None or pe_val is None:
+                    continue
+
+                total_val = round(ce_val + pe_val, 2)
+
+                atm_range.append({
+                    "strike": strike_price,
+                    "ce_premium": ce_val,
+                    "pe_premium": pe_val,
+                    "total_premium": total_val
+                })
+
+            day_low_total_pnl = min(day_low_total_pnl, total_pnl)
+
+            live_data = {
+
+                "future_price": fut,
+
+                "silver_usd": market_cache.get("silver", {}).get("price"),
+                "gift_nifty": market_cache.get("gift_nifty", {}),
+                "dow": market_cache.get("dow", {}),
+                "nasdaq": market_cache.get("nasdaq", {}),
+                "gold_usd": market_cache.get("gold", {}),
+                "crude_oil": market_cache.get("crude_oil", {}),
+                "brent_oil": market_cache.get("brent_oil", {}),
+
+                "factor": f_val,
+                "total_pnl": total_pnl,
+                "day_high_total_pnl": day_high_total_pnl,
+                "day_low_total_pnl": day_low_total_pnl,
+                "pairs": pairs_out,
+                "atm_range": atm_range
+
+            }
+
+            json.dump(live_data, open(DASHBOARD_FILE, "w"), indent=2)
+
+            t = time.time() - start
+
+            if LOOP_DELAY - t > 0:
+                time.sleep(LOOP_DELAY - t)
+
+        except Exception as e:
+            print("loop error", e)
+            time.sleep(1)
+
+# ========= api =========
+
+app=FastAPI()
+
+
+app.add_middleware(
+
+    CORSMiddleware,
+
+    allow_origins=["*"],
+
+    allow_credentials=True,
+
+    allow_methods=["*"],
+
+    allow_headers=["*"]
+
+)
+
+
+@app.get("/data")
+
+def get_data():
+
+    return live_data
+
+
+# ========= start =========
+
+threading.Thread(target=strategy_loop,daemon=True).start()
+
+
+def kill_port(port):
+
+    try:
+
+        out=subprocess.check_output(
+
+            f'netstat -ano | findstr :{port}',
+
+            shell=True
+
+        ).decode()
+
+
+        for line in out.split("\n"):
+
+            pid=line.split()[-1]
+
+
+            if pid!="0":
+
+                subprocess.call(
+
+                    f'taskkill /PID {pid} /F',
+
+                    shell=True
+
+                )
+
+    except:
+
+        pass
+
+
+kill_port(8000)
+
+
+uvicorn.run(app,host="0.0.0.0",port=8000)
