@@ -1,0 +1,76 @@
+{
+  "accounts": [
+    {
+      "name": "Account 1",
+      "api_key": "95qwltbdg5rw5gb4",
+      "secret_key": "tn00vyinkr1two4cuu3yydzsz9n3l89c",
+      "access_token": "GpQmwtBfBGuStLVBrrnYF66UyF56115k",
+      "positions": [
+        {
+          "tradingsymbol": "SILVERM26MAY260000CE",
+          "exchange": "MCX",
+          "instrument_token": 129747207,
+          "quantity": -1,
+          "buy_value": 0,
+          "sell_value": 66250,
+          "average_price": 13250
+        },
+        {
+          "tradingsymbol": "SILVERM26MAY260000PE",
+          "exchange": "MCX",
+          "instrument_token": 129944071,
+          "quantity": -1,
+          "buy_value": 0,
+          "sell_value": 69277.5,
+          "average_price": 13855.5
+        }
+      ],
+      "profile": {
+        "name": "Hetaswini Rajat Bosmia",
+        "email": "hetaswinithathagarkite@gmail.com",
+        "current_fund_value": 255703.71
+      },
+      "silver_data": {
+        "current_future": "MCX:SILVERM26JUNFUT",
+        "option_base": "26MAY",
+        "expiry_date": "2026-05-28"
+      }
+    },
+    {
+      "name": "Account 2",
+      "api_key": "mbufrg99sln7nftr",
+      "secret_key": "x3jh8khwm2mw95ofm6vcizty0lyapzpe",
+      "access_token": "HbQqrS1StzEvwlfTr5zzIpsJYjH2snb4",
+      "positions": [
+        {
+          "tradingsymbol": "SILVERM26MAY260000CE",
+          "exchange": "MCX",
+          "instrument_token": 129747207,
+          "quantity": -2,
+          "buy_value": 0,
+          "sell_value": 133750,
+          "average_price": 13375
+        },
+        {
+          "tradingsymbol": "SILVERM26MAY260000PE",
+          "exchange": "MCX",
+          "instrument_token": 129944071,
+          "quantity": -2,
+          "buy_value": 0,
+          "sell_value": 141222.5,
+          "average_price": 14122.25
+        }
+      ],
+      "profile": {
+        "name": "Rajat Haresh Bosmia",
+        "email": "rhb200792@gmail.com",
+        "current_fund_value": 0
+      },
+      "silver_data": {
+        "current_future": "MCX:SILVERM26JUNFUT",
+        "option_base": "26MAY",
+        "expiry_date": "2026-05-28"
+      }
+    }
+  ]
+}

@@ -41,5 +41,4 @@ env/
 .DS_Store
 Thumbs.db
 
-# Config files with sensitive data
-config.json
+
