@@ -1,10 +1,22 @@
 {
+  "option_expiry_mapping": {
+    "26MAY": "2026-05-26",
+    "19JUN": "2026-06-19",
+    "28JUL": "2026-07-28",
+    "24AUG": "2026-08-24",
+    "24SEP": "2026-09-24",
+    "27OCT": "2026-10-27", 
+    "23NOV": "2026-11-23",
+    "28DEC": "2026-12-28",
+    "25JAN": "2027-01-25",
+    "19FEB": "2027-02-19"
+  },
   "accounts": [
     {
       "name": "Account 1",
       "api_key": "95qwltbdg5rw5gb4",
       "secret_key": "tn00vyinkr1two4cuu3yydzsz9n3l89c",
-      "access_token": "GpQmwtBfBGuStLVBrrnYF66UyF56115k",
+      "access_token": "1dbjd35ehXCVbjqaa0cSPeYQHWYHcnub",
       "positions": [
         {
           "tradingsymbol": "SILVERM26MAY260000CE",
@@ -28,7 +40,7 @@
       "profile": {
         "name": "Hetaswini Rajat Bosmia",
         "email": "hetaswinithathagarkite@gmail.com",
-        "current_fund_value": 255703.71
+        "current_fund_value": 0
       },
       "silver_data": {
         "current_future": "MCX:SILVERM26JUNFUT",
@@ -40,7 +52,7 @@
       "name": "Account 2",
       "api_key": "mbufrg99sln7nftr",
       "secret_key": "x3jh8khwm2mw95ofm6vcizty0lyapzpe",
-      "access_token": "HbQqrS1StzEvwlfTr5zzIpsJYjH2snb4",
+      "access_token": "DPxOdq2SQlcDaSAXOTOJoYwSKF93xfyc",
       "positions": [
         {
           "tradingsymbol": "SILVERM26MAY260000CE",

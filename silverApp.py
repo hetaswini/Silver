@@ -16,46 +16,6 @@ import math
 
 CONFIG_FILE = "config.json"
 
-# Sound Alert Function
-def play_alert_sound():
-    """Play alert sound based on OS"""
-    try:
-        if platform.system() == "Windows":
-            import winsound
-            # Play beep: frequency=1000Hz, duration=500ms
-            winsound.Beep(1000, 500)
-            winsound.Beep(1200, 500)
-            winsound.Beep(1400, 500)
-        else:
-            # For Mac/Linux, use os system beep
-            os.system('afplay /System/Library/Sounds/Glass.aiff &')
-    except Exception as e:
-        print(f"Could not play sound: {str(e)}")
-
-# Victory Sound Function - Longer and celebratory
-def play_victory_sound():
-    """Play victory/celebration sound - longer duration"""
-    try:
-        if platform.system() == "Windows":
-            import winsound
-            # Victory sound sequence - longer and celebratory
-            # Ascending tones
-            winsound.Beep(800, 200)
-            winsound.Beep(1000, 200)
-            winsound.Beep(1200, 200)
-            winsound.Beep(1400, 200)
-            winsound.Beep(1600, 400)  # Hold the high note
-            # Quick descending tones
-            winsound.Beep(1400, 150)
-            winsound.Beep(1200, 150)
-            winsound.Beep(1000, 150)
-            winsound.Beep(800, 300)   # Hold the low note
-        else:
-            # For Mac/Linux, use system sound
-            os.system('afplay /System/Library/Sounds/Fanfare.aiff &')
-    except Exception as e:
-        print(f"Could not play victory sound: {str(e)}")
-
 # Display victory overlay
 def display_victory_overlay(pnl_amount):
     """Display a victory overlay when milestone is reached or for testing"""
@@ -82,12 +42,12 @@ def display_victory_overlay(pnl_amount):
     '>
         <div style='
             background: rgba(0, 0, 0, 0.8);
-            border: 3px solid #FFD700;
+            border: 1px solid #D4A574;
             border-radius: 30px;
             padding: 40px 60px;
             text-align: center;
             animation: scaleInVictory 0.6s cubic-bezier(0.34, 1.56, 0.64, 1);
-            box-shadow: 0 0 40px rgba(255, 215, 0, 0.5);
+            box-shadow: 0 0 40px rgba(212, 165, 116, 0.5);
         '>
             <div style='
                 font-size: 80px;
@@ -99,9 +59,9 @@ def display_victory_overlay(pnl_amount):
             <div style='
                 font-size: 48px;
                 font-weight: 900;
-                color: #FFD700;
+                color: #D4A574;
                 margin: 15px 0;
-                text-shadow: 0 0 15px rgba(255, 215, 0, 0.6);
+                text-shadow: 0 0 15px rgba(212, 165, 116, 0.6);
                 letter-spacing: 3px;
             '>Champion</div>
             
@@ -154,7 +114,8 @@ def display_victory_overlay(pnl_amount):
 def load_config():
     if os.path.exists(CONFIG_FILE):
         with open(CONFIG_FILE, "r") as f:
-            return json.load(f)
+            config = json.load(f)
+            return config
     return {}
 
 # Save config
@@ -214,7 +175,38 @@ def fetch_silver_ltp_fallback():
         return 0
 
 # Calculate Factor and CE/PE Shift
-def calculate_factor_and_shift(current_price, original_ce_strike, original_pe_strike, ce_avg_price, pe_avg_price, expiry_date):
+def calculate_factor_and_dte(expiry_date):
+    """
+    Calculate factor and DTE from expiry date (used globally to ensure consistency)
+    
+    Factor Formula:
+    - dte = days to expiry
+    - factor = 1 - (dte/30) * 0.4
+    - factor = round(max(0.6, min(1, factor)), 2)
+    
+    Args:
+        expiry_date: Expiry date in "YYYY-MM-DD" format
+    
+    Returns:
+        dict with 'factor' and 'dte' values
+    """
+    try:
+        from datetime import datetime as dt
+        exp = dt.strptime(expiry_date, "%Y-%m-%d").date()
+        today = dt.now().date()
+        dte = (exp - today).days
+        
+        # Factor formula: 1 - (dte/30) * 0.4, bounded between 0.6 and 1.0
+        factor = 1 - (dte / 30) * 0.4
+        factor = round(max(0.6, min(1, factor)), 2)
+        
+        return {'factor': factor, 'dte': dte}
+    except Exception as e:
+        print(f"Error calculating factor: {str(e)}")
+        return {'factor': 0.8, 'dte': 0}
+
+
+def calculate_factor_and_shift(current_price, original_ce_strike, original_pe_strike, ce_avg_price, pe_avg_price, expiry_date, global_factor=None, global_dte=None):
     """
     Calculate factor based on DTE and determine CE/PE shift triggers
     
@@ -239,20 +231,27 @@ def calculate_factor_and_shift(current_price, original_ce_strike, original_pe_st
         ce_avg_price: CE average entry price
         pe_avg_price: PE average entry price
         expiry_date: Expiry date in "YYYY-MM-DD" format
+        global_factor: Optional - use this factor value instead of calculating (for consistency)
+        global_dte: Optional - use this DTE value instead of calculating (for consistency)
     
     Returns:
         dict with factor, CE/PE triggers, and shift recommendation
     """
     try:
-        # Calculate factor based on days to expiry
-        from datetime import datetime as dt
-        exp = dt.strptime(expiry_date, "%Y-%m-%d").date()
-        today = dt.now().date()
-        dte = (exp - today).days
-        
-        # Factor formula: 1 - (dte/30) * 0.4, bounded between 0.6 and 1.0
-        factor = 1 - (dte / 30) * 0.4
-        factor = round(max(0.6, min(1, factor)), 2)
+        # Use global factor/dte if provided, otherwise calculate
+        if global_factor is not None and global_dte is not None:
+            factor = global_factor
+            dte = global_dte
+        else:
+            # Calculate factor based on days to expiry
+            from datetime import datetime as dt
+            exp = dt.strptime(expiry_date, "%Y-%m-%d").date()
+            today = dt.now().date()
+            dte = (exp - today).days
+            
+            # Factor formula: 1 - (dte/30) * 0.4, bounded between 0.6 and 1.0
+            factor = 1 - (dte / 30) * 0.4
+            factor = round(max(0.6, min(1, factor)), 2)
         
     except Exception as e:
         print(f"Error calculating factor: {str(e)}")
@@ -959,7 +958,7 @@ def create_mini_price_chart(entry_price, current_price, ce_premium, pe_premium, 
         return None
 
 # ==================== DISPLAY ACCOUNT DASHBOARD ====================
-def display_account_dashboard(account, config, account_name, future_price):
+def display_account_dashboard(account, config, account_name, future_price, global_factor=None, global_dte=None):
     """
     Display dashboard for a single account
     
@@ -968,6 +967,8 @@ def display_account_dashboard(account, config, account_name, future_price):
         config: Full config dictionary
         account_name: Account name for display
         future_price: Current future price
+        global_factor: Optional - global factor value for consistency across pair cards
+        global_dte: Optional - global DTE value for consistency across pair cards
     """
     api_key = account.get("api_key", "")
     access_token = account.get("access_token", "")
@@ -983,12 +984,6 @@ def display_account_dashboard(account, config, account_name, future_price):
         st.session_state.lower_breakeven_breach[account_name] = False
     if account_name not in st.session_state.breach_price:
         st.session_state.breach_price[account_name] = 0
-    if account_name not in st.session_state.victory_milestone_reached:
-        st.session_state.victory_milestone_reached[account_name] = False
-    if account_name not in st.session_state.victory_milestone_pnl:
-        st.session_state.victory_milestone_pnl[account_name] = 0
-    if account_name not in st.session_state.victory_milestone_time:
-        st.session_state.victory_milestone_time[account_name] = 0
     
     # Get silver data for this account
     current_future = silver_data.get("current_future")
@@ -1032,7 +1027,9 @@ def display_account_dashboard(account, config, account_name, future_price):
         original_pe_strike,
         ce_avg_price,
         pe_avg_price,
-        expiry_date
+        expiry_date,
+        global_factor=global_factor,
+        global_dte=global_dte
     )
     
     # Fetch live LTP for both options
@@ -1065,15 +1062,20 @@ def display_account_dashboard(account, config, account_name, future_price):
     # Display Combined Pair Section with custom styling and mini chart
     pair_html = f"""
     <div style='background: #000000; 
-                border: 2px solid #ffaa00; border-radius: 15px; padding: 15px; margin: 10px 0;'>
+                border: 1px solid #ffaa00; border-radius: 15px; padding: 15px; margin: 10px 0;'>
         
+        <div style='text-align: center; padding-top: 12px;'>
+           <div style='color: {"#00ff00 !important" if pair_pnl >= 0 else "#ff6b6b !important"}; font-size: 34px; font-weight: bold;'>
+                {pair_pnl:+,.0f} ₹
+            </div>
+        </div>
         <div style='text-align: center; font-size: 20px; font-weight: bold; color: #ffaa00; margin-bottom: 12px;'>
             💼 Pair 1 | Qty {int(ce_qty)}
         </div>
         
         <div style='display: grid; grid-template-columns: 1fr 1fr; gap: 15px; margin-bottom: 15px;'>
             
-            <div style='background: #000000; border: 2px solid #00ff00; border-radius: 10px; padding: 10px;'>
+            <div style='background: #000000; border: 1px solid #00ff00; border-radius: 10px; padding: 10px;'>
                 <div style='font-size: 16px; font-weight: bold; color: #00ff00; margin-bottom: 8px;'>
                     📈 CE {int(original_ce_strike):,}
                 </div>
@@ -1092,7 +1094,7 @@ def display_account_dashboard(account, config, account_name, future_price):
                 </div>
             </div>
             
-            <div style='background: #000000; border: 2px solid #ff6b6b; border-radius: 10px; padding: 10px;'>
+            <div style='background: #000000; border: 1px solid #ff6b6b; border-radius: 10px; padding: 10px;'>
                 <div style='font-size: 16px; font-weight: bold; color: #ff6b6b; margin-bottom: 8px;'>
                     📉 PE {int(original_pe_strike):,}
                 </div>
@@ -1137,7 +1139,7 @@ def display_account_dashboard(account, config, account_name, future_price):
                 <div style='color: #ffaa00; font-size: 16px; font-weight: bold;'>{shift_info['factor']:.2f}</div>
                 <div style='color: #888; font-size: 10px; margin-top: 2px;'>{shift_info['dte']} days left</div>
             </div>
-            <div style='background: #000000; border: 2px solid {"#00ff00" if not shift_info["shift_needed"] else "#ffaa00"}; border-radius: 8px; padding: 10px; text-align: center;'>
+            <div style='background: #000000; border: 1px solid {"#00ff00" if not shift_info["shift_needed"] else "#ffaa00"}; border-radius: 8px; padding: 10px; text-align: center;'>
                 <div style='color: #aaa; font-size: 11px; margin-bottom: 4px;'>📍 Current Status</div>
                 <div style='color: {"#00ff00" if not shift_info["shift_needed"] else "#ffaa00"}; font-size: 14px; font-weight: bold;'>
                     {"🟢 HOLD" if not shift_info["shift_needed"] else f'{"🟠 SHIFT UP" if shift_info["shift_direction"] == "SHIFT_UP" else "🔴 SHIFT DOWN"}'}
@@ -1145,37 +1147,13 @@ def display_account_dashboard(account, config, account_name, future_price):
             </div>
         </div>
         
-        <div style='text-align: center; border-top: 2px solid #ffaa00; padding-top: 12px;'>
-            <div style='color: #aaa; font-size: 12px; margin-bottom: 6px;'>🎯 Total P&L (Both Positions)</div>
-            <div style='color: {"#00ff00" if pair_pnl >= 0 else "#ff6b6b"}; font-size: 24px; font-weight: bold;'>
-                {pair_pnl:+,.0f} ₹
-            </div>
-        </div>
         
     </div>
     """
     st.html(pair_html)
     
-    # Victory Milestone Check - ₹10,000
-    if pair_pnl >= 10000 and not st.session_state.victory_milestone_reached[account_name]:
-        st.session_state.victory_milestone_reached[account_name] = True
-        st.session_state.victory_milestone_pnl[account_name] = pair_pnl
-        st.session_state.victory_milestone_time[account_name] = time.time()
-        play_victory_sound()
-    
-    # Display victory overlay if milestone is reached
-    if st.session_state.victory_milestone_reached[account_name]:
-        elapsed_time = time.time() - st.session_state.victory_milestone_time[account_name]
-        if elapsed_time < 5:
-            display_victory_overlay(st.session_state.victory_milestone_pnl[account_name])
-        else:
-            st.session_state.victory_milestone_reached[account_name] = False
-            st.rerun()
-    
-
-    
-
-    
+    # Return the pair P&L for use in combined calculations
+    return pair_pnl
 
 
 # Function to create P&L table for different price points
@@ -1231,17 +1209,21 @@ if "lower_breakeven_breach" not in st.session_state:
 if "breach_price" not in st.session_state:
     st.session_state.breach_price = {}
 
-# Initialize victory milestone tracking (per account)
+# Initialize victory milestone tracking (global - for both accounts combined)
 if "victory_milestone_reached" not in st.session_state:
-    st.session_state.victory_milestone_reached = {}
+    st.session_state.victory_milestone_reached = False
 if "victory_milestone_pnl" not in st.session_state:
-    st.session_state.victory_milestone_pnl = {}
+    st.session_state.victory_milestone_pnl = 0
 if "victory_milestone_time" not in st.session_state:
-    st.session_state.victory_milestone_time = {}
+    st.session_state.victory_milestone_time = 0
 if "test_sound_triggered" not in st.session_state:
     st.session_state.test_sound_triggered = False
 if "test_sound_time" not in st.session_state:
     st.session_state.test_sound_time = 0
+
+# Initialize auto-refresh timer (every 5 minutes = 300 seconds)
+if "last_refresh_time" not in st.session_state:
+    st.session_state.last_refresh_time = time.time()
 
 config = st.session_state.config
 api_key = config.get("api_key", "")
@@ -1274,9 +1256,31 @@ st.set_page_config(page_title="Silver Trading App", layout="wide", initial_sideb
 # ==================== COMPREHENSIVE DARK THEME CSS ====================
 st.markdown("""
 <style>
-    /* Main background and containers */
-    .main, [data-testid="stAppViewContainer"], [data-testid="stHeader"], [data-testid="stSidebar"] {
+    /* Remove all default padding and margins for full-screen layout */
+    [data-testid="stAppViewContainer"] {
+        padding: 0 !important;
+        margin: 0 !important;
+    }
+    
+    .main {
+        padding: 0 !important;
+        margin: 0 !important;
         background-color: #000000 !important;
+    }
+    
+    [data-testid="stHeader"] {
+        padding: 0 !important;
+        margin: 0 !important;
+        background-color: #000000 !important;
+    }
+    
+    [data-testid="stSidebar"] {
+        background-color: #000000 !important;
+    }
+    
+    body, html {
+        padding: 0 !important;
+        margin: 0 !important;
     }
     
     /* Text colors - ensure visibility */
@@ -1329,7 +1333,8 @@ st.markdown("""
     /* Primary buttons */
     [data-testid="stButton"] button {
         background-color: #ffaa00 !important;
-        color: #000000 !important;
+        color: gold !important;
+        border: 1px solid gold !important;
     }
     
     /* Selectbox and dropdowns */
@@ -1493,71 +1498,111 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
+# ==================== AUTO-REFRESH SCRIPT (Every 5 Minutes) ====================
+st.markdown("""
+<script>
+    // Auto-refresh the page every 5 minutes (300000 milliseconds = 300 seconds)
+    const refreshInterval = 300000; // 5 minutes in milliseconds
+    
+    // Set the auto-refresh timeout
+    let autoRefreshTimer = setTimeout(function() {
+        console.log('Auto-refresh triggered at', new Date().toLocaleTimeString());
+        // Force a complete page reload, bypassing the cache
+        window.location.href = window.location.href;
+    }, refreshInterval);
+    
+    // Store the refresh interval in sessionStorage for persistence
+    window.sessionStorage.setItem('refreshInterval', refreshInterval);
+    window.sessionStorage.setItem('lastRefreshTime', new Date().getTime());
+    
+    console.log('Auto-refresh enabled: Page will refresh every 5 minutes (300 seconds)');
+    console.log('Next refresh at:', new Date(Date.now() + refreshInterval).toLocaleTimeString());
+</script>
+""", unsafe_allow_html=True)
+
 # Top Navigation - Enhanced Styling
 st.set_page_config(page_title="Silver Quant Dashboard", layout="wide")
 
-# Custom CSS for navigation buttons
+# Custom CSS for navigation bar - minimal design with text-link style buttons
 st.markdown("""
 <style>
-    /* Minimal spacing for nav container */
-    .nav-container {
-        display: flex;
-        justify-content: center;
-        gap: 12px;
-        flex-wrap: wrap;
-        width: 100%;
-        margin: 0 !important;
-        padding: 10px 0 !important;
-    }
-    
-    .nav-btn {
-        background-color: #FFA500 !important;
-        color: #1a1a1a !important;
-        border: 2px solid #FFA500 !important;
-        font-weight: 600 !important;
-        font-size: 14px !important;
-        padding: 10px 30px !important;
-        border-radius: 8px !important;
+    /* Remove orange background from all buttons in the first horizontal block */
+    [data-testid="stHorizontalBlock"]:first-of-type button {
+        background-color: transparent !important;
+        border: none !important;
+        border-radius: 0 !important;
+        color: #ffffff !important;
+        font-size: 15px !important;
+        font-weight: 500 !important;
+        padding: 0 30px !important;
         cursor: pointer !important;
-        transition: all 0.3s ease !important;
-        white-space: nowrap !important;
+        text-decoration: none !important;
+        box-shadow: none !important;
+        margin: 0 !important;
+        height: auto !important;
+        min-height: auto !important;
+        line-height: normal !important;
     }
     
-    .nav-btn:hover {
-        background-color: #FF8C00 !important;
-        border: 2px solid #FF8C00 !important;
+    [data-testid="stHorizontalBlock"]:first-of-type button:hover {
+        color: #FFA500 !important;
+        background-color: transparent !important;
+        border: none !important;
+        box-shadow: none !important;
+    }
+    
+    [data-testid="stHorizontalBlock"]:first-of-type button:active {
+        color: #FFA500 !important;
+        background-color: transparent !important;
+        box-shadow: none !important;
+    }
+    
+    [data-testid="stHorizontalBlock"]:first-of-type button:focus {
+        box-shadow: none !important;
+        outline: none !important;
+    }
+    
+    /* Style the container holding the buttons */
+    [data-testid="stHorizontalBlock"]:first-of-type {
+        padding: 0 !important;
+        margin: 0 !important;
+        border-radius: 0 !important;
+        display: flex !important;
+        justify-content: center !important;
+        gap: 0 !important;
+    }
+    
+    /* Remove padding from columns in navigation */
+    [data-testid="stHorizontalBlock"]:first-of-type [data-testid="column"] {
+        padding: 0 !important;
+        margin: 0 !important;
     }
 </style>
 """, unsafe_allow_html=True)
 
-# Navigation buttons - centered and compact
-col_nav1, col_nav2, col_nav3, col_nav4, col_nav5 = st.columns(5, gap="small")
+# Create minimal navigation bar with buttons styled as text links
+col_nav1, col_nav2, col_nav3, col_nav4 = st.columns(4, gap="small")
 
 with col_nav1:
-    if st.button("Dashboard", key="nav_dashboard", use_container_width=True):
+    if st.button("Dashboard", key="nav_dashboard", use_container_width=False):
         st.session_state.current_page = "Dashboard"
+        st.rerun()
 
 with col_nav2:
-    if st.button("Login", key="nav_login", use_container_width=True):
+    if st.button("Login", key="nav_login", use_container_width=False):
         st.session_state.current_page = "Login"
+        st.rerun()
 
 with col_nav3:
-    if st.button("Config", key="nav_config", use_container_width=True):
+    if st.button("Config", key="nav_config", use_container_width=False):
         st.session_state.current_page = "Config Manager"
+        st.rerun()
 
 with col_nav4:
-    if st.button("Refresh", key="nav_refresh", use_container_width=True):
+    if st.button("Refresh", key="nav_refresh", use_container_width=False):
         st.cache_data.clear()
         st.rerun()
 
-with col_nav5:
-    if st.button("Test Sound", key="nav_test_sound", use_container_width=True):
-        play_victory_sound()
-        st.session_state.test_sound_triggered = True
-        st.session_state.test_sound_time = time.time()
-        st.rerun()
-
-st.divider()
 
 # Initialize current page in session state
 if "current_page" not in st.session_state:
@@ -1606,14 +1651,13 @@ if page == "Dashboard":
     rerun_placeholder = st.empty()
     
     # Handle overlay auto-dismiss with rerun
-    for acc_name in st.session_state.victory_milestone_reached:
-        if st.session_state.victory_milestone_reached[acc_name]:
-            elapsed = time.time() - st.session_state.victory_milestone_time[acc_name]
-            if elapsed > 5:
-                st.session_state.victory_milestone_reached[acc_name] = False
-                st.rerun()
-            else:
-                st.session_state._update_trigger = True
+    if st.session_state.victory_milestone_reached:
+        elapsed = time.time() - st.session_state.victory_milestone_time
+        if elapsed > 5:
+            st.session_state.victory_milestone_reached = False
+            st.rerun()
+        else:
+            st.session_state._update_trigger = True
     
     if st.session_state.test_sound_triggered:
         elapsed = time.time() - st.session_state.test_sound_time
@@ -1631,21 +1675,38 @@ if page == "Dashboard":
     }
     .metric-card {
         background: #000000 !important;
-        border: 2px solid #ffaa00;
+        border: 1px solid #ffaa00;
         border-radius: 10px;
-        padding: 12px;
-        margin: 5px 0;
+        padding: 16px;
+        margin: 0;
         color: white;
         font-weight: bold;
+        height: 140px;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        align-items: center;
+        text-align: center;
+        box-sizing: border-box;
     }
     .metric-value {
-        font-size: 32px;
+        font-size: 28px;
         font-weight: bold;
-        margin: 5px 0;
+        margin: 8px 0;
+        color: #ffaa00;
     }
     .metric-label {
-        font-size: 14px;
+        font-size: 12px;
         color: #aaa;
+        margin-bottom: 4px;
+    }
+    .metric-subtext {
+        font-size: 11px;
+        color: #888;
+        margin-top: 4px;
+    }
+    .pnl-positive {
+        color: #00ff00 !important;
     }
     .positive {
         color: #00ff00;
@@ -1668,7 +1729,7 @@ if page == "Dashboard":
     # Test sound overlay handling (if triggered from nav button)
     if st.session_state.test_sound_triggered:
         elapsed_time = time.time() - st.session_state.test_sound_time
-        if elapsed_time < 5:
+        if elapsed_time < 3:
             display_victory_overlay(0)  # Display with default message
         else:
             st.session_state.test_sound_triggered = False
@@ -1708,149 +1769,6 @@ if page == "Dashboard":
         acc1_display_name = get_account_display_name(valid_accounts[0])
         acc2_display_name = get_account_display_name(valid_accounts[1])
         
-        # Main Dashboard - Two accounts side by side
-        pair_col1, pair_col2 = st.columns(2)
-        
-        with pair_col1:
-            st.markdown(f"<div style='text-align: center; font-size: 16px; font-weight: bold; color: #00ff00; margin-bottom: 10px;'>📊 {acc1_display_name}</div>", unsafe_allow_html=True)
-            display_account_dashboard(valid_accounts[0], config, acc1_display_name, global_future_price)
-        
-        with pair_col2:
-            st.markdown(f"<div style='text-align: center; font-size: 16px; font-weight: bold; color: #ff6b6b; margin-bottom: 10px;'>📊 {acc2_display_name}</div>", unsafe_allow_html=True)
-            display_account_dashboard(valid_accounts[1], config, acc2_display_name, global_future_price)
-        
-        st.divider()
-        
-        # PAYOFF CHARTS AND P&L TABLES FOR BOTH ACCOUNTS - SIDE BY SIDE
-        st.markdown("### 📈 Payoff Analysis & P&L Tables")
-        
-        # Add comprehensive styling for the layout
-        st.markdown("""
-        <style>
-        .account-container {
-            border: 3px solid #FFD700;
-            border-radius: 8px;
-            padding: 15px;
-            background-color: #000000;
-            margin: 15px 0;
-        }
-        
-        .account-title {
-            color: #FFD700;
-            font-size: 18px;
-            font-weight: bold;
-            margin-bottom: 15px;
-            text-align: center;
-            border-bottom: 2px solid #FFD700;
-            padding-bottom: 10px;
-        }
-        
-        .account-content {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 15px;
-            align-items: stretch;
-        }
-        
-        .chart-wrapper {
-            display: flex;
-            flex-direction: column;
-            justify-content: center;
-        }
-        
-        .table-wrapper {
-            display: flex;
-            flex-direction: column;
-            height: 100%;
-        }
-        
-        .table-container {
-            height: 420px;
-            overflow-y: auto;
-            border: 2px solid #FFD700;
-            border-radius: 5px;
-            background-color: #000000;
-        }
-        
-        .pnl-table-styled {
-            width: 100%;
-            border-collapse: collapse;
-            background-color: #000000;
-            border: none;
-        }
-        
-        .pnl-table-styled thead {
-            background-color: #000000;
-            position: sticky;
-            top: 0;
-            z-index: 10;
-        }
-        
-        .pnl-table-styled th {
-            background-color: #000000;
-            color: #FFD700;
-            border: 2px solid #FFD700;
-            padding: 12px;
-            text-align: center;
-            font-weight: bold;
-            font-size: 13px;
-        }
-        
-        .pnl-table-styled td {
-            border: 2px solid #FFD700;
-            padding: 10px;
-            text-align: center;
-            background-color: #000000;
-            color: #ffffff;
-            font-size: 12px;
-        }
-        
-        .pnl-table-styled tbody tr:hover td {
-            background-color: #1a1a1a;
-        }
-        
-        .pnl-positive {
-            color: #00ff00;
-            font-weight: bold;
-            background-color: rgba(0, 255, 0, 0.15);
-            border-radius: 4px;
-            padding: 8px 6px !important;
-        }
-        
-        .pnl-negative {
-            color: #ff6b6b;
-            font-weight: bold;
-            background-color: rgba(255, 107, 107, 0.15);
-            border-radius: 4px;
-            padding: 8px 6px !important;
-        }
-        
-        /* Scrollbar styling */
-        .table-container::-webkit-scrollbar {
-            width: 6px;
-        }
-        
-        .table-container::-webkit-scrollbar-track {
-            background: #000000;
-        }
-        
-        .table-container::-webkit-scrollbar-thumb {
-            background: #FFD700;
-            border-radius: 3px;
-        }
-        
-        .table-container::-webkit-scrollbar-thumb:hover {
-            background: #FFC700;
-        }
-        
-        .accounts-grid {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 20px;
-        }
-        </style>
-        """, unsafe_allow_html=True)
-        
         # Get strategy data for both accounts
         acc1_positions = valid_accounts[0].get("positions", [])
         acc2_positions = valid_accounts[1].get("positions", [])
@@ -1858,17 +1776,310 @@ if page == "Dashboard":
         acc1_strategy = extract_strategy_data(acc1_positions) if acc1_positions else None
         acc2_strategy = extract_strategy_data(acc2_positions) if acc2_positions else None
         
+        # Calculate metrics for cards (before displaying pair cards)
+        if acc1_strategy and acc2_strategy:
+            
+            # Add comprehensive styling for the layout
+            st.markdown("""
+            <style>
+            .account-container {
+                border: 1px solid #D4A574;
+                border-radius: 8px;
+                padding: 15px;
+                background-color: #000000;
+                margin: 15px 0;
+            }
+            
+            .account-title {
+                color: #D4A574;
+                font-size: 18px;
+                font-weight: bold;
+                margin-bottom: 15px;
+                text-align: center;
+                padding-bottom: 10px;
+            }
+            
+            .account-content {
+                display: grid;
+                grid-template-columns: 1fr 1fr;
+                gap: 15px;
+                align-items: stretch;
+            }
+            
+            .chart-wrapper {
+                display: flex;
+                flex-direction: column;
+                justify-content: center;
+            }
+            
+            .table-wrapper {
+                display: flex;
+                flex-direction: column;
+                height: 100%;
+                min-height: 420px;
+            }
+            
+            .table-container {
+                height: 420px !important;
+                min-height: 420px !important;
+                overflow-y: auto;
+                border: 1px solid #D4A574;
+                border-radius: 5px;
+                background-color: #000000;
+                flex: 1;
+            }
+            
+            .pnl-table-styled {
+                width: 100%;
+                border-collapse: collapse;
+                background-color: #000000;
+                border: none;
+            }
+            
+            .pnl-table-styled thead {
+                background-color: #000000;
+                position: sticky;
+                top: 0;
+                z-index: 10;
+            }
+            
+            .pnl-table-styled th {
+                background-color: #000000;
+                color: #D4A574;
+                border: 1px solid #D4A574;
+                padding: 12px;
+                text-align: center;
+                font-weight: bold;
+                font-size: 13px;
+            }
+            
+            .pnl-table-styled td {
+                border: 1px solid #D4A574;
+                padding: 10px;
+                text-align: center;
+                background-color: #000000;
+                color: #ffffff;
+                font-size: 12px;
+            }
+            
+            .pnl-table-styled tbody tr:hover td {
+                background-color: #1a1a1a;
+            }
+            
+            .pnl-positive {
+                color: #00FF00 !important;
+                font-weight: bold;
+                background-color: rgba(0, 255, 0, 0.2);
+                border-radius: 4px;
+                padding: 8px 6px !important;
+                text-shadow: 0 0 8px rgba(0, 255, 0, 0.5);
+            }
+            
+            .pnl-negative {
+                color: #FF3333 !important;
+                font-weight: bold;
+                background-color: rgba(255, 51, 51, 0.2);
+                border-radius: 4px;
+                padding: 8px 6px !important;
+                text-shadow: 0 0 8px rgba(255, 51, 51, 0.5);
+            }
+            
+            /* Scrollbar styling */
+            .table-container::-webkit-scrollbar {
+                width: 6px;
+            }
+            
+            .table-container::-webkit-scrollbar-track {
+                background: #000000;
+            }
+            
+            .table-container::-webkit-scrollbar-thumb {
+                background: #D4A574;
+                border-radius: 3px;
+            }
+            
+            .table-container::-webkit-scrollbar-thumb:hover {
+                background: #FFC700;
+            }
+            
+            .accounts-grid {
+                display: grid;
+                grid-template-columns: 1fr 1fr;
+                gap: 20px;
+            }
+            
+            .metric-card {
+                border: 1px solid #D4A574;
+                border-radius: 8px;
+                padding: 20px;
+                background-color: #000000;
+                text-align: center;
+                display: flex;
+                flex-direction: column;
+                justify-content: center;
+                align-items: center;
+                min-height: 100px;
+            }
+            
+            .metric-label {
+                color: #D4A574;
+                font-size: 14px;
+                font-weight: bold;
+                margin-bottom: 10px;
+                letter-spacing: 1px;
+            }
+            
+            .metric-value {
+                color: #ffffff;
+                font-size: 28px;
+                font-weight: bold;
+                margin-bottom: 5px;
+            }
+            
+            .metric-subtext {
+                color: #A0A0A0;
+                font-size: 12px;
+            }
+            </style>
+            """, unsafe_allow_html=True)
+            
+            # Get current future price from global_future_price
+            current_future_price = global_future_price
+            
+            # Calculate global factor and days remaining ONCE (for consistency across all pair cards and tiles)
+            from datetime import datetime as dt
+            global_factor = 0.8
+            global_dte = 0
+            try:
+                option_base = valid_accounts[0].get("silver_data", {}).get("option_base", "")
+                
+                # Try to get expiry_date from option_expiry_mapping in config
+                option_expiry_mapping = config.get("option_expiry_mapping", {})
+                if option_base and option_base in option_expiry_mapping:
+                    expiry_date_str = option_expiry_mapping[option_base]
+                else:
+                    # Fallback to direct expiry_date in silver_data
+                    expiry_date_str = valid_accounts[0].get("silver_data", {}).get("expiry_date", "2026-05-28")
+                
+                # Use the centralized factor/dte calculation
+                factor_dte_data = calculate_factor_and_dte(expiry_date_str)
+                global_factor = factor_dte_data['factor']
+                global_dte = factor_dte_data['dte']
+            except Exception as e:
+                print(f"Error calculating global factor/dte: {str(e)}")
+                global_factor = 0.8
+                global_dte = 0
+            
+            # Display placeholder metric cards (will show P&L after pair cards are loaded)
+            st.markdown("", unsafe_allow_html=True)
+            card1, card2, card3, card4 = st.columns(4)
+            
+            with card1:
+                st.markdown(f"""
+                <div class="metric-card">
+                    <div class="metric-label">Current Future Price</div>
+                    <div class="metric-value">₹{current_future_price:,.0f}</div>
+                    <div class="metric-subtext">MCX Silver</div>
+                </div>
+                """, unsafe_allow_html=True)
+            
+            with card2:
+                st.markdown(f"""
+                <div class="metric-card">
+                    <div class="metric-label">Factor & Days</div>
+                    <div class="metric-value">{global_factor}</div>
+                    <div class="metric-subtext">{global_dte} days remaining</div>
+                </div>
+                """, unsafe_allow_html=True)
+            
+            # Placeholder for P&L cards (will be updated after pair cards) - using column context
+            with card3:
+                metric_col3_placeholder = st.empty()
+            
+            with card4:
+                metric_col4_placeholder = st.empty()
+            
+            with metric_col3_placeholder:
+                st.markdown("""
+                <div class="metric-card">
+                    <div class="metric-label">Total P&L (Both Accounts)</div>
+                    <div class="metric-value pnl-positive">+₹0</div>
+                    <div class="metric-subtext">Combined Position</div>
+                </div>
+                """, unsafe_allow_html=True)
+            
+            with metric_col4_placeholder:
+                st.markdown(f"""
+                <div class="metric-card">
+                    <div class="metric-label">Account Summary</div>
+                    <div class="metric-value">2</div>
+                    <div class="metric-subtext">4 Total Positions</div>
+                </div>
+                """, unsafe_allow_html=True)
+            
+            st.markdown("<br>", unsafe_allow_html=True)
+        
+        # Main Dashboard - Two accounts side by side
+        pair_col1, pair_col2 = st.columns(2)
+        
+        with pair_col1:
+            st.markdown(f"<div style='text-align: center; font-size: 16px; font-weight: bold; color: #00ff00; margin-bottom: 10px;'>📊 {acc1_display_name}</div>", unsafe_allow_html=True)
+            acc1_pnl = display_account_dashboard(valid_accounts[0], config, acc1_display_name, global_future_price, global_factor=global_factor, global_dte=global_dte)
+        
+        with pair_col2:
+            st.markdown(f"<div style='text-align: center; font-size: 16px; font-weight: bold; color: #ff6b6b; margin-bottom: 10px;'>📊 {acc2_display_name}</div>", unsafe_allow_html=True)
+            acc2_pnl = display_account_dashboard(valid_accounts[1], config, acc2_display_name, global_future_price, global_factor=global_factor, global_dte=global_dte)
+        
+        # Update metric cards with actual P&L values
+        if acc1_strategy and acc2_strategy:
+            try:
+                total_pnl = acc1_pnl + acc2_pnl
+            except:
+                total_pnl = 0
+            
+            # Victory Milestone Check - Combined P&L from both accounts >= ₹10,000
+            if total_pnl >= 10000 and not st.session_state.victory_milestone_reached:
+                st.session_state.victory_milestone_reached = True
+                st.session_state.victory_milestone_pnl = total_pnl
+                st.session_state.victory_milestone_time = time.time()
+            
+            # Display victory overlay if milestone is reached
+            if st.session_state.victory_milestone_reached:
+                elapsed_time = time.time() - st.session_state.victory_milestone_time
+                if elapsed_time < 3:
+                    display_victory_overlay(st.session_state.victory_milestone_pnl)
+                else:
+                    st.session_state.victory_milestone_reached = False
+            
+            pnl_class = 'pnl-positive' if total_pnl >= 0 else 'pnl-negative'
+            pnl_sign = "+" if total_pnl >= 0 else ""
+            
+            with metric_col3_placeholder:
+                st.markdown(f"""
+                <div class="metric-card">
+                    <div class="metric-label">Total P&L (Both Accounts)</div>
+                    <div class="metric-value {pnl_class}">{pnl_sign}₹{total_pnl:,.0f}</div>
+                    <div class="metric-subtext">Combined Position</div>
+                </div>
+                """, unsafe_allow_html=True)
+            
+            with metric_col4_placeholder:
+                account_count = len(valid_accounts)
+                total_positions = len(acc1_positions) + len(acc2_positions)
+                st.markdown(f"""
+                <div class="metric-card">
+                    <div class="metric-label">Account Summary</div>
+                    <div class="metric-value">{account_count}</div>
+                    <div class="metric-subtext">{total_positions} Total Positions</div>
+                </div>
+                """, unsafe_allow_html=True)
+        
         if acc1_strategy and acc2_strategy:
             # Create main 2-column layout for both accounts
             col1, col2 = st.columns(2)
             
             # ACCOUNT 1 - Chart and Table Side by Side
             with col1:
-                st.markdown(f"""
-                <div class="account-container">
-                    <div class="account-title">{acc1_display_name} Payoff</div>
-                </div>
-                """, unsafe_allow_html=True)
                 
                 # Chart and Table Side by Side within Account 1
                 acc1_chart_col, acc1_table_col = st.columns([1.2, 1])
@@ -1898,11 +2109,6 @@ if page == "Dashboard":
             
             # ACCOUNT 2 - Chart and Table Side by Side
             with col2:
-                st.markdown(f"""
-                <div class="account-container">
-                    <div class="account-title">{acc2_display_name} Payoff</div>
-                </div>
-                """, unsafe_allow_html=True)
                 
                 # Chart and Table Side by Side within Account 2
                 acc2_chart_col, acc2_table_col = st.columns([1.2, 1])
@@ -1929,17 +2135,12 @@ if page == "Dashboard":
                     
                     html_table += '</tbody></table></div>'
                     st.markdown(html_table, unsafe_allow_html=True)
-        
-        st.divider()
-        
-        # MARKET DEPTH & VOLUME DATA FOR BOTH ACCOUNTS
-        st.markdown("### 📊 Market Depth & Volume Analysis")
-        
+
         # Add styling for market depth section
         st.markdown("""
         <style>
         .market-depth-container {
-            border: 3px solid #FFD700;
+            border: 1px solid #D4A574;
             border-radius: 8px;
             padding: 20px;
             background-color: #000000;
@@ -1947,12 +2148,11 @@ if page == "Dashboard":
         }
         
         .strike-section-title {
-            color: #FFD700;
+            color: #D4A574;
             font-size: 20px;
             font-weight: bold;
             text-align: center;
             margin: 0 0 20px 0;
-            border-bottom: 2px solid #FFD700;
             padding-bottom: 12px;
         }
         
@@ -1964,21 +2164,21 @@ if page == "Dashboard":
         }
         
         .strike-title {
-            color: #FFD700;
+            color: #D4A574;
             font-size: 16px;
             font-weight: bold;
             margin-bottom: 6px;
         }
         
         .strike-ltp-vol {
-            color: #FFD700;
+            color: #D4A574;
             font-size: 13px;
             margin-bottom: 12px;
         }
         
         .depth-table-container {
             margin: 0;
-            border: 3px solid #FFD700;
+            border: 1px solid #D4A574;
             border-radius: 0;
             overflow: hidden;
         }
@@ -1996,8 +2196,8 @@ if page == "Dashboard":
         
         .depth-table th {
             background-color: #000000;
-            color: #FFD700;
-            border: 1px solid #FFD700;
+            color: #D4A574;
+            border: 1px solid #D4A574;
             padding: 10px 6px;
             text-align: center;
             font-weight: bold;
@@ -2005,7 +2205,7 @@ if page == "Dashboard":
         }
         
         .depth-table td {
-            border: 1px solid #FFD700;
+            border: 1px solid #D4A574;
             padding: 8px 6px;
             text-align: center;
             background-color: #000000;
@@ -2075,7 +2275,7 @@ if page == "Dashboard":
             
             if ce_depth and pe_depth:
                 # Build CE table
-                ce_html = '<table style="width:100%;border-collapse:collapse;background:#000;border:2px solid #FFD700;font-size:11px;"><tr style="background:#000"><th style="color:#FFD700;border:1px #FFD700 solid;padding:4px 3px">QTY</th><th style="color:#FFD700;border:1px #FFD700 solid;padding:4px 3px">BID</th><th style="color:#FFD700;border:1px #FFD700 solid;padding:4px 3px">ASK</th><th style="color:#FFD700;border:1px #FFD700 solid;padding:4px 3px">QTY</th></tr>'
+                ce_html = '<table style="width:100%;border-collapse:collapse;background:#000;border:2px solid #D4A574;font-size:11px;"><tr style="background:#000"><th style="color:#D4A574;border:1px #D4A574 solid;padding:4px 3px">QTY</th><th style="color:#D4A574;border:1px #D4A574 solid;padding:4px 3px">BID</th><th style="color:#D4A574;border:1px #D4A574 solid;padding:4px 3px">ASK</th><th style="color:#D4A574;border:1px #D4A574 solid;padding:4px 3px">QTY</th></tr>'
                 
                 bids = ce_depth.get('bids', [])[:5]
                 asks = ce_depth.get('asks', [])[:5]
@@ -2083,12 +2283,12 @@ if page == "Dashboard":
                 for i in range(max(len(bids), len(asks))):
                     bid_row = bids[i] if i < len(bids) else {'quantity': 0, 'price': 0}
                     ask_row = asks[i] if i < len(asks) else {'quantity': 0, 'price': 0}
-                    ce_html += f'<tr style="background:#000"><td style="border:1px #FFD700 solid;padding:3px;text-align:center;color:#fff">{bid_row.get("quantity", 0)}</td><td style="border:1px #FFD700 solid;padding:3px;text-align:center;color:#00ff00;font-weight:bold">{bid_row.get("price", 0):,.0f}</td><td style="border:1px #FFD700 solid;padding:3px;text-align:center;color:#ff6b6b;font-weight:bold">{ask_row.get("price", 0):,.0f}</td><td style="border:1px #FFD700 solid;padding:3px;text-align:center;color:#fff">{ask_row.get("quantity", 0)}</td></tr>'
+                    ce_html += f'<tr style="background:#000"><td style="border:1px #D4A574 solid;padding:3px;text-align:center;color:#fff">{bid_row.get("quantity", 0)}</td><td style="border:1px #D4A574 solid;padding:3px;text-align:center;color:#00ff00;font-weight:bold">{bid_row.get("price", 0):,.0f}</td><td style="border:1px #D4A574 solid;padding:3px;text-align:center;color:#ff6b6b;font-weight:bold">{ask_row.get("price", 0):,.0f}</td><td style="border:1px #D4A574 solid;padding:3px;text-align:center;color:#fff">{ask_row.get("quantity", 0)}</td></tr>'
                 
                 ce_html += '</table>'
                 
                 # Build PE table
-                pe_html = '<table style="width:100%;border-collapse:collapse;background:#000;border:2px solid #FFD700;font-size:11px;"><tr style="background:#000"><th style="color:#FFD700;border:1px #FFD700 solid;padding:4px 3px">QTY</th><th style="color:#FFD700;border:1px #FFD700 solid;padding:4px 3px">BID</th><th style="color:#FFD700;border:1px #FFD700 solid;padding:4px 3px">ASK</th><th style="color:#FFD700;border:1px #FFD700 solid;padding:4px 3px">QTY</th></tr>'
+                pe_html = '<table style="width:100%;border-collapse:collapse;background:#000;border:2px solid #D4A574;font-size:11px;"><tr style="background:#000"><th style="color:#D4A574;border:1px #D4A574 solid;padding:4px 3px">QTY</th><th style="color:#D4A574;border:1px #D4A574 solid;padding:4px 3px">BID</th><th style="color:#D4A574;border:1px #D4A574 solid;padding:4px 3px">ASK</th><th style="color:#D4A574;border:1px #D4A574 solid;padding:4px 3px">QTY</th></tr>'
                 
                 bids = pe_depth.get('bids', [])[:5]
                 asks = pe_depth.get('asks', [])[:5]
@@ -2096,26 +2296,26 @@ if page == "Dashboard":
                 for i in range(max(len(bids), len(asks))):
                     bid_row = bids[i] if i < len(bids) else {'quantity': 0, 'price': 0}
                     ask_row = asks[i] if i < len(asks) else {'quantity': 0, 'price': 0}
-                    pe_html += f'<tr style="background:#000"><td style="border:1px #FFD700 solid;padding:3px;text-align:center;color:#fff">{bid_row.get("quantity", 0)}</td><td style="border:1px #FFD700 solid;padding:3px;text-align:center;color:#00ff00;font-weight:bold">{bid_row.get("price", 0):,.0f}</td><td style="border:1px #FFD700 solid;padding:3px;text-align:center;color:#ff6b6b;font-weight:bold">{ask_row.get("price", 0):,.0f}</td><td style="border:1px #FFD700 solid;padding:3px;text-align:center;color:#fff">{ask_row.get("quantity", 0)}</td></tr>'
+                    pe_html += f'<tr style="background:#000"><td style="border:1px #D4A574 solid;padding:3px;text-align:center;color:#fff">{bid_row.get("quantity", 0)}</td><td style="border:1px #D4A574 solid;padding:3px;text-align:center;color:#00ff00;font-weight:bold">{bid_row.get("price", 0):,.0f}</td><td style="border:1px #D4A574 solid;padding:3px;text-align:center;color:#ff6b6b;font-weight:bold">{ask_row.get("price", 0):,.0f}</td><td style="border:1px #D4A574 solid;padding:3px;text-align:center;color:#fff">{ask_row.get("quantity", 0)}</td></tr>'
                 
                 pe_html += '</table>'
                 
                 # Render combined HTML with proper styling
                 depth_html = f"""
-                <div style="border:3px solid #FFD700;border-radius:8px;padding:15px;background:#000;margin:10px 0">
-                    <div style="color:#FFD700;text-align:center;font-size:16px;font-weight:bold;margin-bottom:15px;border-bottom:2px solid #FFD700;padding-bottom:10px">📊 Shorted Strike Depth</div>
+                <div style="border:1px solid #D4A574;border-radius:8px;padding:15px;background:#000;margin:10px 0">
+                    <div style="color:#D4A574;text-align:center;font-size:16px;font-weight:bold;margin-bottom:15px;padding-bottom:10px">📊 Shorted Strike Depth</div>
                     <div style="display:grid;grid-template-columns:1fr 1fr;gap:15px">
                         <div>
                             <div style="text-align:center;margin-bottom:10px">
-                                <div style="color:#FFD700;font-size:14px;font-weight:bold">{ce_strike:,} CE</div>
-                                <div style="color:#FFD700;font-size:10px">LTP {ce_depth['ltp']:,.0f} Vol {ce_depth['volume']:,.0f}</div>
+                                <div style="color:#D4A574;font-size:14px;font-weight:bold">{ce_strike:,} CE</div>
+                                <div style="color:#D4A574;font-size:20px">LTP {ce_depth['ltp']:,.0f}  || <span style="color:#0099ff !important">Vol {ce_depth['volume']:,.0f}</span></div>
                             </div>
                             {ce_html}
                         </div>
                         <div>
                             <div style="text-align:center;margin-bottom:10px">
-                                <div style="color:#FFD700;font-size:14px;font-weight:bold">{pe_strike:,} PE</div>
-                                <div style="color:#FFD700;font-size:10px">LTP {pe_depth['ltp']:,.0f} Vol {pe_depth['volume']:,.0f}</div>
+                                <div style="color:#D4A574;font-size:14px;font-weight:bold">{pe_strike:,} PE</div>
+                                <div style="color:#D4A574;font-size:20px">LTP {pe_depth['ltp']:,.0f}  ||  <span style="color:#0099ff !important">Vol {pe_depth['volume']:,.0f}</span></div>
                             </div>
                             {pe_html}
                         </div>
@@ -2124,9 +2324,7 @@ if page == "Dashboard":
                 """
                 
                 st.markdown(depth_html, unsafe_allow_html=True)
-        
-        st.divider()
-        
+         
         silver_data = valid_accounts[0].get("silver_data", {})
         option_base = silver_data.get("option_base", "")
         expiry_date = silver_data.get("expiry_date", "")
@@ -2179,7 +2377,7 @@ if page == "Dashboard":
         st.markdown("""
         <style>
         .atm-container {
-            border: 3px solid #FFD700;
+            border: 1px solid #D4A574;
             border-radius: 8px;
             padding: 15px;
             background-color: #000000;
@@ -2187,21 +2385,20 @@ if page == "Dashboard":
         }
         .atm-title {
             text-align: center;
-            color: #FFD700;
+            color: #D4A574;
             font-size: 18px;
             font-weight: bold;
             margin-bottom: 15px;
-            border-bottom: 3px solid #FFD700;
             padding-bottom: 12px;
         }
         .atm-table {
             width: 100%;
             border-collapse: collapse;
             background-color: #000000;
-            border: 3px solid #FFD700;
+            border: 1px solid #D4A574;
         }
         .atm-table td, .atm-table th {
-            border: 2px solid #FFD700;
+            border: 1px solid #D4A574;
             padding: 6px 4px;
             text-align: center;
             font-size: 12px;
@@ -2209,24 +2406,24 @@ if page == "Dashboard":
         }
         .atm-header {
             background-color: #000000;
-            color: #FFD700;
+            color: #D4A574;
             font-weight: bold;
             font-size: 13px;
-            border: 2px solid #FFD700;
+            border: 1px solid #D4A574;
         }
         .strike-cell {
-            color: #FFD700;
+            color: #D4A574;
             font-weight: bold;
-            border: 2px solid #FFD700 !important;
+            border: 1px solid #D4A574 !important;
             padding: 6px 4px !important;
             background-color: #000000;
             text-align: center;
             height: 25px;
         }
         .strike-cell-atm {
-            color: #FFD700;
+            color: #D4A574;
             font-weight: bold;
-            border: 3px solid #FFD700 !important;
+            border: 1px solid #D4A574 !important;
             padding: 6px 4px !important;
             background-color: #1a1a1a;
             text-align: center;
@@ -2255,7 +2452,7 @@ if page == "Dashboard":
         .combined-cell {
             color: #00ff00;
             font-weight: bold;
-            border: 2px solid #FFD700 !important;
+            border: 1px solid #D4A574 !important;
             padding: 6px 4px !important;
             background-color: #000000;
             line-height: 1.4;
@@ -2330,8 +2527,6 @@ elif page == "Login":
     account_names = [acc.get("name", f"Account {i+1}") for i, acc in enumerate(accounts)]
     selected_account_idx = st.selectbox("Select Account to Login:", range(len(accounts)), format_func=lambda i: account_names[i])
     selected_account = accounts[selected_account_idx]
-    
-    st.divider()
     
     # Display current login status for this account
     if selected_account.get("access_token"):
@@ -2420,7 +2615,6 @@ elif page == "Login":
             except Exception as e:
                 st.error(f"❌ Login failed: {str(e)}")
         
-        st.divider()
         st.subheader("How to get Request Token:")
         st.write("""
         1. Click the login link below
@@ -2436,7 +2630,6 @@ elif page == "Login":
         else:
             st.warning("⚠️ API Key not configured for this account. Please configure it in Config Manager.")
     
-    st.divider()
     st.subheader("Account List:")
     for i, acc in enumerate(accounts):
         status = "✅ Logged In" if acc.get("access_token") else "❌ Not Logged In"
@@ -2452,8 +2645,6 @@ elif page == "Config Manager":
     selected_account_idx = st.selectbox("Select Account to Configure:", range(len(accounts)), format_func=lambda i: account_names[i])
     selected_account = accounts[selected_account_idx]
     
-    st.divider()
-    
     # Display account status
     col1, col2, col3 = st.columns(3)
     with col1:
@@ -2466,20 +2657,15 @@ elif page == "Config Manager":
         fund_value = selected_account.get("profile", {}).get("current_fund_value", 0)
         st.metric("Fund Value", f"₹{fund_value:,.2f}")
     
-    st.divider()
-    
     # API Credentials
     st.subheader("🔑 API Credentials")
     new_api_key = st.text_input("API Key:", value=selected_account.get("api_key", ""), key=f"api_{selected_account_idx}")
     new_secret_key = st.text_input("Secret Key:", value=selected_account.get("secret_key", ""), type="password", key=f"secret_{selected_account_idx}")
     
-    st.divider()
-    
     # Account Name
     st.subheader("📛 Account Name")
     new_account_name = st.text_input("Account Name:", value=selected_account.get("name", "Account"), key=f"name_{selected_account_idx}")
     
-    st.divider()
     
     # Profile Information
     st.subheader("👤 Profile Information")
@@ -2487,8 +2673,6 @@ elif page == "Config Manager":
     profile_name = st.text_input("Profile Name:", value=profile.get("name", ""), key=f"prof_name_{selected_account_idx}")
     profile_email = st.text_input("Email:", value=profile.get("email", ""), key=f"email_{selected_account_idx}")
     profile_fund = st.number_input("Current Fund Value:", value=float(profile.get("current_fund_value", 0.0)), step=0.01, key=f"fund_{selected_account_idx}")
-    
-    st.divider()
     
     # Silver Data Configuration
     st.subheader("🔗 Silver Data Configuration")
@@ -2514,8 +2698,6 @@ elif page == "Config Manager":
     )
     
     st.info("💡 **Note:** Enter the Option Base (YY+MMM) from the option symbol. The system will fetch CE/PE options using MCX exchange format.")
-    
-    st.divider()
     
     # Fetch Live Positions Button
     st.subheader("📊 Live Positions")
@@ -2561,7 +2743,6 @@ elif page == "Config Manager":
     else:
         st.info("No positions found for this account")
     
-    st.divider()
 
 # ==================== DEPLOY PAGE ====================
 elif page == "Deploy":
@@ -2571,13 +2752,13 @@ elif page == "Deploy":
     <style>
     .deploy-section {
         background: linear-gradient(135deg, #1a1a1a 0%, #2d2d2d 100%);
-        border: 2px solid #D4A574;
+        border: 1px solid #D4A574;
         border-radius: 12px;
         padding: 25px;
         margin: 20px 0;
     }
     .deploy-title {
-        color: #FFD700;
+        color: #D4A574;
         font-size: 24px;
         font-weight: bold;
         margin-bottom: 15px;
@@ -2614,8 +2795,6 @@ elif page == "Deploy":
             st.markdown('<div class="deploy-info">Please configure accounts in Config Manager</div>', unsafe_allow_html=True)
         st.markdown('</div>', unsafe_allow_html=True)
     
-    st.divider()
-    
     st.markdown('<div class="deploy-section"><div class="deploy-title">📋 Deployment Checklist</div>', unsafe_allow_html=True)
     
     checklist_items = [
@@ -2631,7 +2810,6 @@ elif page == "Deploy":
     
     st.markdown('</div>', unsafe_allow_html=True)
     
-    st.divider()
     
     st.info("✅ **Application is deployed and ready for trading!** Navigate to Dashboard to start monitoring your positions.")
 
@@ -2682,7 +2860,6 @@ elif page == "Deploy":
             else:
                 st.write("❌ Not Logged In")
     
-    st.divider()
     
     # View raw config
     with st.expander("📄 View Raw Config (JSON)"):
