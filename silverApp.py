@@ -1812,11 +1812,17 @@ if page == "Dashboard":
         .pnl-positive {
             color: #00ff00;
             font-weight: bold;
+            background-color: rgba(0, 255, 0, 0.15);
+            border-radius: 4px;
+            padding: 8px 6px !important;
         }
         
         .pnl-negative {
             color: #ff6b6b;
             font-weight: bold;
+            background-color: rgba(255, 107, 107, 0.15);
+            border-radius: 4px;
+            padding: 8px 6px !important;
         }
         
         /* Scrollbar styling */
